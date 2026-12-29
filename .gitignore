@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+ps4/build/
+out/*
+.cache/
+site/

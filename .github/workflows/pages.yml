@@ -1,0 +1,89 @@
+name: Publish catalogs (GitHub Pages)
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build Pages site
+        run: |
+          set -euo pipefail
+          python3 tools/build_site.py \
+            --out out \
+            --site site \
+            --base-url https://foxtrotdev.github.io/secret-stash-catalogs-updater \
+            --pkg-meta ps4/release.json \
+            --asset-url https://github.com/foxtrotdev/secret-stash-catalogs-updater/releases/latest/download/SecretStashCatalogsUpdater.pkg
+
+      - name: Validate site JSON
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from tools.build_site import CATALOGS
+          manifest = json.loads(Path("site/manifest.json").read_text(encoding="utf-8"))
+          update = json.loads(Path("site/update.json").read_text(encoding="utf-8"))
+          bootstrap = json.loads(Path("site/bootstrap.json").read_text(encoding="utf-8"))
+          assert manifest["catalogs"] == [], manifest["catalogs"]
+          assert CATALOGS == ()
+          assert update == manifest["app"]
+          assert bootstrap["schema"] == 1
+          assert Path("site/index.html").is_file()
+          assert not Path("site/catalogs").exists()
+          print("site OK")
+          PY
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Publish raw mirror (site-data branch)
+        run: |
+          set -euo pipefail
+          cd site
+          git init -q
+          git checkout -q -b site-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "site"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" site-data
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

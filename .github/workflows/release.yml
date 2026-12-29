@@ -1,0 +1,85 @@
+name: Release PS4 PKG
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.24.1)"
+        required: true
+        default: "v0.24.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-pkg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld curl ca-certificates tar
+
+      - name: Download OpenOrbis PS4 toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/oo
+          curl -fsSL -o /tmp/oo/toolchain-llvm-18.tar.gz \
+            https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest/download/toolchain-llvm-18.tar.gz
+          tar -xzf /tmp/oo/toolchain-llvm-18.tar.gz -C /tmp/oo
+          TOOLCHAIN_DIR="$(find /tmp/oo -maxdepth 4 -type d -name PS4Toolchain | head -n 1)"
+          test -n "$TOOLCHAIN_DIR"
+          test -f "$TOOLCHAIN_DIR/link.x"
+          ln -sfn "$TOOLCHAIN_DIR" /tmp/oo/OpenOrbis/PS4Toolchain
+          test -f /tmp/oo/OpenOrbis/PS4Toolchain/bin/linux/PkgTool.Core
+
+      - name: Build PKG
+        run: |
+          set -euo pipefail
+          export OO_PS4_TOOLCHAIN=/tmp/oo/OpenOrbis/PS4Toolchain
+          export CC=clang
+          export CCX=clang++
+          export LD="$(command -v ld.lld)"
+          bash ps4/build.sh
+
+      - name: Verify PKG matches ps4/release.json
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          meta = json.loads(Path("ps4/release.json").read_text(encoding="utf-8"))
+          pkg = Path("out/portable-ps4/SecretStashCatalogsUpdater.pkg")
+          sha = hashlib.sha256(pkg.read_bytes()).hexdigest()
+          size = pkg.stat().st_size
+          print(f"built size={size} sha256={sha}")
+          if size != meta.get("size") or sha != meta.get("sha256"):
+              raise SystemExit(
+                  "PKG differs from ps4/release.json. Update ps4/release.json "
+                  "(and the Pages manifest) before releasing, or upload the "
+                  "locally built PKG manually."
+              )
+          PY
+
+      - name: Upload PKG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SecretStashCatalogsUpdater.pkg
+          path: out/portable-ps4/SecretStashCatalogsUpdater.pkg
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/portable-ps4/SecretStashCatalogsUpdater.pkg --clobber
+          else
+            gh release create "$TAG" out/portable-ps4/SecretStashCatalogsUpdater.pkg \
+              --title "Secret Stash Catalogs Updater $TAG" \
+              --notes "PS4 homebrew app and catalog updater for Secret Stash. See README for install steps and controls."
+          fi
