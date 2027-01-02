@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "app": {
+    "version": "0.24.1",
+    "url": "https://github.com/foxtrotdev/secret-stash-catalogs-updater/releases/latest/download/SecretStashCatalogsUpdater.pkg",
+    "size": 6619136,
+    "sha256": "ff85ece504ed416c811743a9428021d788a917374fc04da10ae12433f9b1dfc7"
+  },
+  "catalogs": []
+}
